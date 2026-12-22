@@ -10,8 +10,10 @@
 const HOUR = 60 * 60 * 1000;
 const HOURS_ALLOWED = [1, 2, 3, 6];
 const GROUP_KEEP = 60 * 24 * HOUR; // 60日間だれも札を出さなかったグループは消す
+const UNUSED_KEEP = 3 * 24 * HOUR; // 一度も札が出ていないグループは、3日で消す。いたずらで大量に作られても、すぐ空くように
 const MAX_AHEAD = 24 * HOUR;       // 予告できるのは24時間先まで
 const MAX_GROUPS = 200;            // 保存容量（全体で500KB）を使い切らないための上限
+const MAX_NEW_GROUPS = 20;         // 1時間に作れるグループの数
 const MAX_MEMBERS = 30;            // 1グループで同時に出せる札の上限
 
 // 問い合わせ先のURL（Googleフォームなど）。空のままなら、画面にリンクは出ない
@@ -38,8 +40,10 @@ function createGroup(name) {
     const all = purge_();
     const count = Object.keys(all).filter(function (key) { return key.indexOf('g:') === 0; }).length;
     if (count >= MAX_GROUPS) throw new Error('グループの数が上限に達しています。');
+    const recent = Object.keys(all).filter(function (key) { return key.indexOf('g:') === 0 && all[key].madeAt > Date.now() - HOUR; }).length;
+    if (recent >= MAX_NEW_GROUPS) throw new Error('グループの作成が集中しています。1時間ほど後に、もう一度試してください。');
     const id = Utilities.getUuid(); // 推測できない文字列なので、URLを知る人だけが入れる
-    write_('g:' + id, { name: groupName, usedAt: Date.now() });
+    write_('g:' + id, { name: groupName, madeAt: Date.now(), usedAt: Date.now(), used: false });
     return id;
   });
 }
@@ -95,20 +99,24 @@ function putStatus(input) {
 
     // 時間を延ばしただけなら返事を残す。場所か、したいことが変わったら、行くかどうかを決め直してもらう
     const old = all[key];
-    const same = old && old.area === area && old.note === note && Math.abs((start && from) - (old.from || 0)) < 60000;
+    const ahead = function (t) { return t > Date.now() ? t : 0; }; // 始まった予告は「今すぐ」と同じに扱う
+    const same = old && old.area === area && old.note === note && ahead(start) === ahead(old.from || 0);
     write_(key, {
       id: same ? old.id : Utilities.getUuid(), // 返事の宛先。合鍵は本人以外に渡せないので、別の番号を使う
       name: name, area: area, note: note, from: start > Date.now() ? from : 0, until: from + hours * HOUR, max: max,
       going: same ? old.going || [] : [],
-      toldAt: old ? old.toldAt || 0 : 0,
     });
     group.usedAt = Date.now();
+    group.used = true;
+    // 新しい札のときだけ知らせる。1人につき5分に1回、グループ全体で1時間に10回まで。
+    // 札を下げて出し直しても数え直しにならないよう、知らせた記録はグループの側に残す
+    group.told = (group.told || []).filter(function (t) { return t.at > Date.now() - HOUR; });
+    const again = group.told.some(function (t) { return t.token === input.token && t.at > Date.now() - 5 * 60000; });
+    const tell = !same && group.hook && !again && group.told.length < 10;
+    if (tell) group.told.push({ token: input.token, at: Date.now() });
     write_('g:' + input.groupId, group);
-    // 新しい札のときだけ知らせる。何度も出し直しても、1人につき5分に1回まで
-    if (same || !group.hook || (old && Date.now() - (old.toldAt || 0) < 5 * 60000)) return null;
-    const saved = JSON.parse(PropertiesService.getScriptProperties().getProperty(key));
-    saved.toldAt = Date.now();
-    write_(key, saved);
+    if (!tell) return null;
+    const saved = readAll_()[key];
     return { hook: group.hook, text: name + 'がひま札を出しました：' + area + (note ? '・' + note : '') + '（' + when_(saved) + '）\n' + ScriptApp.getService().getUrl() + '?g=' + input.groupId };
   });
   if (news) tell_(news.hook, news.text); // 通信は時間がかかるので、順番待ちの外で行う
@@ -160,20 +168,16 @@ function setNotify(groupId, token, url) {
   if (hook && !/^https:\/\/(discord|discordapp)\.com\/api\/webhooks\/\d{5,25}\/[\w-]{20,100}$/.test(hook)) {
     throw new Error('DiscordのウェブフックのURLを貼り付けてください。');
   }
-  const name = withLock_(function () {
+  const found = readAll_()['g:' + groupId];
+  if (!found) throw new Error('このグループは見つかりませんでした。');
+  // 先に試し送りをする。間違ったURLを貼っても、今までの設定は残る
+  if (hook && !tell_(hook, '「' + found.name + '」に札が出たら、ここに知らせます。')) throw new Error('Discordに送れませんでした。URLを確認してください。');
+  withLock_(function () {
     const group = purge_()['g:' + groupId];
     if (!group) throw new Error('このグループは見つかりませんでした。');
     if (hook) group.hook = hook; else delete group.hook;
     write_('g:' + groupId, group);
-    return group.name;
   });
-  if (hook && !tell_(hook, '「' + name + '」に札が出たら、ここに知らせます。')) {
-    withLock_(function () {
-      const group = purge_()['g:' + groupId];
-      if (group) { delete group.hook; write_('g:' + groupId, group); }
-    });
-    throw new Error('Discordに送れませんでした。URLを確認してください。');
-  }
   return getGroup(groupId, token);
 }
 
@@ -216,7 +220,7 @@ function write_(key, value) {
 
 function isExpired_(key, value) {
   if (key.indexOf('s:') === 0) return value.until <= Date.now();
-  return value.usedAt + GROUP_KEEP <= Date.now();
+  return value.usedAt + (value.used ? GROUP_KEEP : UNUSED_KEEP) <= Date.now();
 }
 
 function hasExpired_(all) {

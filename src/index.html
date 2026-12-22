@@ -238,10 +238,23 @@ function drawRack() {
   $('removeButton').hidden = !mine;
 }
 
+// 出してある自分の札の「いつから」と定員を、入力欄に戻す。開き直して出し直しても、予告や定員が消えないように
+let filled = '';
+function fillForm() {
+  const mine = statuses.find(s => s.mine);
+  if (!mine || filled === mine.id) return;
+  filled = mine.id;
+  drawFrom();
+  $('from').value = isLater(mine) ? String(mine.from) : '0';
+  if (!$('from').value) $('from').value = '0'; // 選択肢にない時刻のとき
+  $('max').value = String(mine.max);
+}
+
 function show(group) {
   $('title').textContent = group.name;
   statuses = group.statuses;
   remember(group.name);
+  fillForm();
   $('hookState').textContent = group.notify ? 'Discordに知らせています' : 'Discordに知らせる';
   $('hookOff').hidden = !group.notify;
   drawRack();
@@ -254,12 +267,13 @@ const lineUrl = text => 'https://line.me/R/share?text=' + encodeURIComponent(tex
 
 let writes = 0; // 札を出した回数。古い読み込み結果で新しい札を上書きしないために使う
 async function refresh() {
-  const before = writes;
+  const before = writes, id = groupId;
   try {
     const group = await call('getGroup', groupId, token);
-    if (before === writes) show(group);
+    if (before === writes && id === groupId) show(group);
     if ($('error').dataset.from === 'refresh') $('error').textContent = '';
   } catch (e) {
+    if (id !== groupId) return; // もう別の画面にいる
     $('error').dataset.from = 'refresh';
     $('error').textContent = message(e);
     if (!$('title').textContent) $('count').textContent = '読み込めませんでした';
@@ -269,8 +283,11 @@ async function refresh() {
 function change(button, name, ...args) {
   $('error').dataset.from = 'action';
   return run(button, $('error'), async () => {
+    const id = groupId;
     writes++;
-    show(await call(name, ...args));
+    const group = await call(name, ...args);
+    if (id !== groupId) return; // 待つ間に別のグループを開いていたら、その画面には出さない
+    show(group);
     writes++;
   });
 }
@@ -336,7 +353,7 @@ function drawKnown() {
     return li;
   }));
 }
-function openHome() { groupId = ''; $('group').hidden = true; $('home').hidden = false; drawKnown(); scrollTo(0, 0); }
+function openHome() { groupId = ''; writes++; $('group').hidden = true; $('home').hidden = false; drawKnown(); scrollTo(0, 0); }
 
 let watching = false;
 function openGroup() {
@@ -382,7 +399,10 @@ $('statusForm').onsubmit = e => {
 $('removeButton').onclick = () => change($('removeButton'), 'removeStatus', groupId, token);
 
 $('homeButton').onclick = openHome;
-const setHook = (button, url) => run(button, $('hookError'), async () => { show(await call('setNotify', groupId, token, url)); $('hook').value = ''; });
+const setHook = (button, url) => run(button, $('hookError'), async () => {
+  const id = groupId, group = await call('setNotify', groupId, token, url);
+  if (id === groupId) { show(group); $('hook').value = ''; }
+});
 $('hookOn').onclick = () => $('hook').value.trim() ? setHook($('hookOn'), $('hook').value) : ($('hookError').textContent = 'URLを貼り付けてください。');
 $('hookOff').onclick = () => setHook($('hookOff'), '');
 

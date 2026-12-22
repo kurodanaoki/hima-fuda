@@ -82,6 +82,25 @@ assert.equal(g.call('removeStatus', groupId, me).statuses.length, 0);
   g.call('removeStatus', groupId, friend); g.call('removeStatus', groupId, me);
 }
 
+// 始まった予告を「今すぐ」で延ばしても、返事は残る。下げて出し直しても、続けては知らせない。間違ったURLで設定が消えない
+{
+  const h = fakeGoogle(), id = h.call('createGroup', 'A'), hook = 'https://discord.com/api/webhooks/123456789012345678/' + 'a'.repeat(60);
+  const card = (x = {}) => h.call('putStatus', { groupId: id, token: me, name: 'け', area: '梅田', note: '', hours: 2, ...x }).statuses[0];
+  h.call('setNotify', id, me, hook);
+  const c = card({ from: h.state.now + 600000 }), told = h.state.fetched.length;
+  h.call('answer', { groupId: id, token: friend, statusId: c.id, name: 'ゆ', going: true });
+  h.state.now += 900000;
+  assert.equal(card({ from: 0, hours: 3 }).going.length, 1); assert.equal(h.state.fetched.length, told);
+  for (let i = 0; i < 5; i++) { h.call('removeStatus', id, me); card(); }
+  assert.equal(h.state.fetched.length, told + 1);
+  h.state.fetchError = true; fails(() => h.call('setNotify', id, me, hook + 'b'), '送れませんでした'); h.state.fetchError = false;
+  assert.equal(h.call('getGroup', id, me).notify, true); assert(!JSON.stringify(h.call('getGroup', id, friend)).includes(me));
+  for (let i = 0; i < 19; i++) h.call('createGroup', 'z' + i);
+  fails(() => h.call('createGroup', 'z'), '集中');
+  h.state.now += 4 * 24 * HOUR; h.call('createGroup', 'B');
+  assert.equal(Object.keys(h.state.props).filter(k => k.startsWith('g:')).length, 2, '使われていないグループは3日で消え、使ったグループは残る');
+}
+
 // 上限と入力の検査
 for (let i = 0; i < 30; i++) put(randomUUID());
 fails(() => put(me), '上限');
