@@ -4,7 +4,7 @@ const fs = require('fs'), path = require('path'), vm = require('vm'), crypto = r
 const src = f => fs.readFileSync(path.join(__dirname, '..', 'src', f), 'utf8');
 
 function fakeGoogle(url = 'https://example.test/exec') {
-  const state = { now: Date.parse('2027-01-04T10:00:00+09:00'), props: {}, sheets: {}, mails: [], quota: 100, locked: false, mailError: false };
+  const state = { now: Date.parse('2027-01-04T10:00:00+09:00'), props: {}, sheets: {}, mails: [], quota: 100, locked: false, mailError: false, triggers: [], alerts: [], ui: true, fetched: [] };
   class FakeDate extends Date { constructor(...a) { a.length ? super(...a) : super(state.now); } static now() { return state.now; } }
 
   // シート。セルの値を2次元の配列で持つ
@@ -27,7 +27,7 @@ function fakeGoogle(url = 'https://example.test/exec') {
     console: { error() {} }, Date: FakeDate,
     Utilities: {
       getUuid: () => crypto.randomUUID(),
-      formatDate: d => new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 16), // このアプリで使う形だけ対応
+      formatDate: (d, zone, form) => new Date(d.getTime() + 9 * 3600000).toISOString().slice(form === 'HH:mm' ? 11 : 0, 16), // このアプリで使う形だけ対応
     },
     PropertiesService: { getScriptProperties: () => ({
       getProperty: k => state.props[k] ?? null, getProperties: () => ({ ...state.props }),
@@ -36,17 +36,25 @@ function fakeGoogle(url = 'https://example.test/exec') {
     LockService: { getScriptLock: () => ({
       waitLock() { if (state.locked) throw new Error('二重のロック'); state.locked = true; }, releaseLock() { state.locked = false; },
     }) },
-    SpreadsheetApp: { flush() {}, getActiveSpreadsheet: () => ({
+    SpreadsheetApp: { flush() {},
+      getUi() { if (!state.ui) throw new Error('画面がない'); return { alert: t => { state.alerts.push(t); } }; }, getActiveSpreadsheet: () => ({
       getSheetByName: n => state.sheets[n] || null, insertSheet: n => (state.sheets[n] = makeSheet()),
     }) },
-    ScriptApp: { getService: () => ({ getUrl: () => url }) },
+    ScriptApp: {
+      getService: () => ({ getUrl: () => url }),
+      getProjectTriggers: () => state.triggers.map(n => ({ getHandlerFunction: () => n })),
+      deleteTrigger: t => { state.triggers.splice(state.triggers.indexOf(t.getHandlerFunction()), 1); },
+      newTrigger: n => { const t = { timeBased: () => t, everyDays: () => t, atHour: () => t, inTimezone: () => t, create: () => { state.triggers.push(n); } }; return t; },
+    },
+    UrlFetchApp: { fetch(u, o) { state.fetched.push({ url: u, body: JSON.parse(o.payload) }); if (state.fetchError) throw new Error('通信できない'); return { getResponseCode: () => 204 }; } },
     MailApp: {
       getRemainingDailyQuota: () => state.quota,
       sendEmail(m) { if (state.locked) throw new Error('ロック中の送信'); if (state.mailError) throw new Error('送信失敗'); state.quota--; state.mails.push(m); },
     },
     HtmlService: { createTemplateFromFile: name => {
       const t = { evaluate: () => {
-        const page = { html: src(name + '.html').replace('<?!= boot ?>', () => t.boot), setTitle: () => page, addMetaTag: () => page };
+        const page = { html: src(name + '.html').replace('<?!= boot ?>', () => t.boot)
+          .replace(/<\?!= HtmlService\.createHtmlOutputFromFile\('(\w+)'\)\.getContent\(\) \?>/, (_, n) => src(n + '.html')), setTitle: () => page, addMetaTag: () => page };
         return page;
       } };
       return t;

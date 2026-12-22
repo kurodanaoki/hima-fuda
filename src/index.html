@@ -46,6 +46,12 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(-
 .notify{margin-top:18px;padding-top:18px;border-top:2px solid var(--line)}
 .row{display:flex;flex-wrap:wrap;gap:10px}.error{color:var(--act);font-weight:700;margin-top:12px}.error:empty{display:none}
 .share{border-top:2px solid var(--line)}[hidden]{display:none!important}
+.rack .later{opacity:.82;background:linear-gradient(100deg,var(--on) 70%,var(--edge))}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:-6px 0 14px}.chips button{min-height:44px;padding:4px 14px;border-radius:99px}.chips [aria-pressed=true]{background:var(--line);color:var(--bg)}
+select{display:block;width:100%;font:inherit;min-height:46px;padding:8px 10px;margin-top:4px;border:2px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+.groups{list-style:none;margin:0;padding:0}.groups li{display:flex;gap:10px;align-items:center;border-top:2px solid var(--line);padding:8px 0}.groups .open{flex:1;text-align:left;border:0;font-size:20px;padding-left:0}
+dialog{width:min(420px,calc(100% - 32px));border:2px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);padding:22px}dialog::backdrop{background:#0009}
+details{margin-top:18px}summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
 </style>
 </head>
 <body>
@@ -61,6 +67,7 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(-
     <button class="main">グループを作る</button>
     <p class="error" id="homeError" role="alert"></p>
   </form>
+  <div class="in" id="known" hidden><h2>参加しているグループ</h2><ul class="groups" id="groups"></ul></div>
 </section>
 
 <!-- グループの画面 -->
@@ -76,6 +83,9 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(-
       <label>名前<input type="text" id="name" maxlength="10" autocomplete="nickname" required></label>
       <label>だいたいの場所<input type="text" id="area" maxlength="12" placeholder="例：梅田あたり" required></label>
       <label>したいこと（なくてもよい）<input type="text" id="note" maxlength="20" placeholder="例：ごはん"></label>
+      <div class="chips" id="chips" role="group" aria-label="したいことの候補"></div>
+      <label>いつから<select id="from"></select></label>
+      <label>来てほしい人数<select id="max"></select></label>
       <fieldset><legend>札を出しておく時間</legend><div class="hours" id="hours"></div></fieldset>
     </div>
     <div class="row">
@@ -84,23 +94,43 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(-
     </div>
     <p class="error" id="error" role="alert"></p>
     <div class="notify" id="notify" hidden>
-      <p>札を出しても、友達に通知は届きません。LINEで知らせると気づいてもらえます。</p>
+      <p>札を出しても、スマホに通知は届きません。LINEで知らせると気づいてもらえます。</p>
       <a class="btn" id="lineStatus" target="_blank" rel="noopener">この札をLINEで知らせる</a>
     </div>
   </form>
   <div class="share"><div class="in">
+    <p><button type="button" id="homeButton">ほかのグループを見る</button></p>
     <h2>友達を呼ぶ</h2>
     <label>このグループのURL<input type="text" id="shareUrl" readonly></label>
     <div class="row">
       <button type="button" id="copyButton">URLをコピー</button>
       <a class="btn" id="lineLink" target="_blank" rel="noopener">LINEで送る</a>
     </div>
+    <details>
+      <summary id="hookState">Discordに知らせる</summary>
+      <p>札が出たときに、Discordのチャンネルへ自動で書き込みます。サーバーの管理者が「チャンネルの編集」→「連携サービス」→「ウェブフック」で作ったURLを貼ってください。</p>
+      <label>ウェブフックのURL<input type="text" id="hook" autocomplete="off" inputmode="url" placeholder="https://discord.com/api/webhooks/…"></label>
+      <div class="row"><button type="button" id="hookOn">知らせる</button><button type="button" id="hookOff" hidden>止める</button></div>
+      <p class="error" id="hookError" role="alert"></p>
+      <p class="sub">名前、場所、したいことがDiscordに残ります。札の時間が切れても、Discordの書き込みは消えません。</p>
+    </details>
     <p class="sub" style="margin-top:16px">URLを知っている人は、だれでも札を見られます。札は時間が来ると消え、過去の札は画面に残りません。スマホの位置情報は使いません。</p>
     <p class="sub">名前、場所、したいこと、「行く」の返事は、作った人のGoogleアカウントに保存され、作った人も管理画面から見られます。時間切れの札のデータは、その後にだれかがグループを開いたときに消えます。文字の表示にGoogle Fontsを使っています。</p>
     <p class="sub">知り合いどうしで使うためのアプリです。知らない人が見る場所にURLを載せないでください。</p>
     <p class="sub" id="contact" hidden><a target="_blank" rel="noopener" style="color:inherit">問い合わせ</a></p>
   </div></div>
 </section>
+
+<!-- 「行く」と返事するとき -->
+<dialog id="reply" aria-labelledby="replyTitle">
+  <form method="dialog" id="replyForm">
+    <h2 id="replyTitle"></h2>
+    <label>自分の名前<input type="text" id="replyName" maxlength="10" autocomplete="nickname"></label>
+    <label>ひとこと（なくてもよい）<input type="text" id="word" maxlength="12" placeholder="例：30分後に着く"></label>
+    <div class="chips" id="words" role="group" aria-label="ひとことの候補"></div>
+    <div class="row"><button class="main" value="ok">行くと伝える</button><button value="no" formnovalidate>やめる</button></div>
+  </form>
+</dialog>
 
 <script>
 // サーバー（Code.gs）が、グループidとアプリのURLをここに埋め込む
@@ -144,13 +174,15 @@ async function run(button, errorBox, action) {
 function clock(time) {
   const d = new Date(time);
   const tomorrow = d.toDateString() !== new Date().toDateString();
-  return (tomorrow ? '翌' : '') + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0') + 'まで';
+  return (tomorrow ? '翌' : '') + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
 }
+const isLater = s => s.from > Date.now(); // まだ始まっていない「予告」の札か
+const period = s => (isLater(s) ? clock(s.from) + 'から' : '') + clock(s.until) + 'まで';
 
 // 札を1枚作る。textContentで入れるので、名前にHTMLタグが混ざっても動かない
 function plate(status) {
   const li = document.createElement('li');
-  const parts = [['div', status.name], ['b', status.area], ['span', status.note], ['span', clock(status.until)]];
+  const parts = [['div', status.name], ['b', status.area], ['span', status.note], ['span', period(status)]];
   for (const [tag, text] of parts) {
     if (!text) continue;
     const node = document.createElement(tag);
@@ -158,10 +190,17 @@ function plate(status) {
     li.append(node);
   }
   li.firstChild.className = 'name' + (status.name.length > 7 ? ' long' : status.name.length > 3 ? ' mid' : '');
+  li.classList.toggle('later', isLater(status));
+  if (status.max) {
+    const seats = document.createElement('span');
+    const left = status.max - status.going.length;
+    seats.textContent = left > 0 ? `あと${left}人` : '満員';
+    li.append(seats);
+  }
   if (status.going.length) {
     const who = document.createElement('span');
     who.className = 'who';
-    who.textContent = '行く：' + status.going.join('、');
+    who.textContent = '行く：' + status.going.map(p => p.name + (p.word ? `「${p.word}」` : '')).join('、');
     li.append(who);
   }
   if (!status.mine) {
@@ -170,6 +209,7 @@ function plate(status) {
     go.textContent = status.joined ? '行くのをやめる' : '行く';
     go.setAttribute('aria-pressed', String(status.joined));
     go.setAttribute('aria-label', `${status.name}の札：${go.textContent}`);
+    go.disabled = !status.joined && status.max > 0 && status.going.length >= status.max;
     go.onclick = () => answer(go, status);
     li.append(go);
   }
@@ -177,7 +217,8 @@ function plate(status) {
 }
 
 function drawRack() {
-  statuses = statuses.filter(s => s.until > Date.now()); // 時間が来た札は通信を待たずに外す
+  statuses = statuses.filter(s => s.until > Date.now()) // 時間が来た札は通信を待たずに外す
+    .sort((a, b) => isLater(a) - isLater(b) || (isLater(a) ? a.from - b.from : b.until - a.until)); // 今ひまな人を先に並べる
   const focused = document.activeElement && document.activeElement.id; // 描き直しても、押したボタンを選んだままにする
   $('rack').replaceChildren(...statuses.map(plate));
   if (focused && focused.startsWith('go-') && $(focused)) $(focused).focus({ preventScroll: true });
@@ -187,10 +228,11 @@ function drawRack() {
     li.textContent = 'まだ札がありません。最初の1枚を出せます。';
     $('rack').append(li);
   }
-  $('count').textContent = statuses.length ? `いま${statuses.length}人がひまです` : 'いま札を出している人はいません';
+  const later = statuses.filter(isLater).length, now = statuses.length - later;
+  $('count').textContent = (now ? `いま${now}人がひまです` : 'いまひまな人はいません') + (later ? `。このあと${later}人` : '');
   const mine = statuses.find(s => s.mine);
   $('notify').hidden = !mine;
-  if (mine) $('lineStatus').href = lineUrl(`${mine.name}がひま札を出しました\n${mine.area}${mine.note ? '・' + mine.note : ''}（${clock(mine.until)}）\n${groupUrl()}`);
+  if (mine) $('lineStatus').href = lineUrl(`${mine.name}がひま札を出しました\n${mine.area}${mine.note ? '・' + mine.note : ''}（${period(mine)}）\n${groupUrl()}`);
   $('formTitle').textContent = mine ? '自分の札を直す' : '自分の札を出す';
   $('putButton').textContent = mine ? '札を出し直す' : '札を出す';
   $('removeButton').hidden = !mine;
@@ -199,6 +241,9 @@ function drawRack() {
 function show(group) {
   $('title').textContent = group.name;
   statuses = group.statuses;
+  remember(group.name);
+  $('hookState').textContent = group.notify ? 'Discordに知らせています' : 'Discordに知らせる';
+  $('hookOff').hidden = !group.notify;
   drawRack();
 }
 
@@ -231,45 +276,115 @@ function change(button, name, ...args) {
 }
 
 // ほかの人の札に「行く」と返事する、または取り消す
-function answer(button, status) {
-  const name = $('name').value.trim();
-  if (!status.joined && !name) {
-    $('error').dataset.from = 'action';
-    $('error').textContent = '先に自分の名前を入れてから「行く」を押してください。';
-    $('name').focus();
-    return;
+async function answer(button, status) {
+  let name = $('name').value.trim(), word = '';
+  if (!status.joined) {
+    $('replyTitle').textContent = `${status.name}（${status.area}${status.note ? '・' + status.note : ''}）`;
+    $('replyName').value = name; $('word').value = ''; pressChips('words', 'word');
+    $('reply').returnValue = '';
+    $('reply').showModal();
+    await new Promise(done => { $('reply').onclose = done; });
+    if ($('reply').returnValue !== 'ok') return;
+    name = $('replyName').value.trim(); word = $('word').value;
+    $('name').value = name; save('name', name);
   }
-  return change(button, 'answer', { groupId, token, statusId: status.id, name, going: !status.joined });
+  return change(button, 'answer', { groupId, token, statusId: status.id, name, word, going: !status.joined });
+}
+$('replyForm').onsubmit = e => {
+  if (e.submitter.value === 'ok' && !$('replyName').value.trim()) { e.preventDefault(); $('replyName').focus(); }
+};
+
+/* ---------- ワンタップの候補 ---------- */
+
+// 押すと入力欄に入り、もう一度押すと消える
+function makeChips(box, input, list) {
+  $(box).replaceChildren(...list.map(text => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = text;
+    b.onclick = () => { $(input).value = $(input).value === text ? '' : text; $(input).dispatchEvent(new Event('input')); };
+    return b;
+  }));
+  $(input).addEventListener('input', () => pressChips(box, input));
+}
+function pressChips(box, input) { for (const b of $(box).children) b.setAttribute('aria-pressed', String(b.textContent === $(input).value)); }
+
+// 「いつから」の選択肢。今すぐと、30分ごとに24時間先まで
+function drawFrom() {
+  const kept = $('from').value, half = 1800000, first = Math.ceil((Date.now() + 60000) / half) * half;
+  $('from').replaceChildren(new Option('今すぐ', '0'), ...Array.from({ length: 46 }, (_, i) => new Option(clock(first + i * half), String(first + i * half))));
+  if ([...$('from').options].some(o => o.value === kept)) $('from').value = kept;
 }
 
+/* ---------- 参加しているグループの一覧 ---------- */
+
+// このブラウザの中だけに覚える。[{ id, name }]
+function known() { try { const list = JSON.parse(load('groups') || '[]'); return Array.isArray(list) ? list : []; } catch { return []; } }
+function remember(name) {
+  const list = known(), same = list.find(g => g.id === groupId);
+  if (same && same.name === name && list[0] === same) return;
+  save('groups', JSON.stringify([{ id: groupId, name }, ...list.filter(g => g.id !== groupId)].slice(0, 20)));
+}
+function drawKnown() {
+  $('known').hidden = !known().length;
+  $('groups').replaceChildren(...known().map(g => {
+    const li = document.createElement('li'), open = document.createElement('button'), hide = document.createElement('button');
+    open.type = hide.type = 'button';
+    open.className = 'open'; open.textContent = g.name; open.onclick = () => { groupId = g.id; openGroup(); };
+    hide.textContent = '一覧から外す'; hide.setAttribute('aria-label', g.name + 'を一覧から外す');
+    hide.onclick = () => { save('groups', JSON.stringify(known().filter(x => x.id !== g.id))); drawKnown(); };
+    li.append(open, hide);
+    return li;
+  }));
+}
+function openHome() { groupId = ''; $('group').hidden = true; $('home').hidden = false; drawKnown(); scrollTo(0, 0); }
+
+let watching = false;
 function openGroup() {
   $('home').hidden = true;
   $('group').hidden = false;
+  $('title').textContent = ''; $('count').textContent = '読み込み中…'; $('rack').replaceChildren(); $('error').textContent = ''; $('hook').value = '';
+  writes++; // 前に開いていたグループの読み込み結果が、後から届いても使わない
+  statuses = [];
+  scrollTo(0, 0);
   $('shareUrl').value = groupUrl();
   $('lineLink').href = lineUrl('ひまな時だけ札を出すグループです\n' + groupUrl());
   refresh();
   // 画面を見ている間だけ1分ごとに読み直す。見ていない間は通信しない
-  setInterval(() => { if (!document.hidden) { drawRack(); refresh(); } }, 60000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  if (watching) return; // グループを切り替えても、読み直しの予約は1つだけにする
+  watching = true;
+  const again = () => { if (!document.hidden && groupId) { drawFrom(); drawRack(); refresh(); } };
+  setInterval(again, 60000);
+  document.addEventListener('visibilitychange', again);
 }
 
 $('hours').innerHTML = [1, 2, 3, 6].map(h =>
   `<label><input type="radio" name="hours" id="h${h}" value="${h}" ${h === 2 ? 'checked' : ''}><span>${h}時間</span></label>`).join('');
 
+$('max').replaceChildren(new Option('何人でも', '0'), ...[1, 2, 3, 4, 5, 6, 8, 10].map(n => new Option(`${n}人まで`, String(n))));
+makeChips('chips', 'note', ['ごはん', 'カフェ', '飲み', '作業・勉強', '散歩', 'ゲーム', 'カラオケ', 'なんでも']);
+makeChips('words', 'word', ['今から行く', '30分後に着く', '1時間後に着く', '少しだけ']);
+drawFrom();
+
 // 前に書いた内容を覚えておき、次からは時間を選ぶだけで出せるようにする
 for (const id of ['name', 'area', 'note']) {
   $(id).value = load(id);
-  $(id).oninput = () => save(id, $(id).value);
+  $(id).addEventListener('input', () => save(id, $(id).value));
 }
+pressChips('chips', 'note');
 
 $('statusForm').onsubmit = e => {
   e.preventDefault();
   change($('putButton'), 'putStatus', {
     groupId, token, name: $('name').value, area: $('area').value, note: $('note').value,
-    hours: document.querySelector('[name=hours]:checked').value,
+    hours: document.querySelector('[name=hours]:checked').value, from: Number($('from').value), max: Number($('max').value),
   });
 };
 $('removeButton').onclick = () => change($('removeButton'), 'removeStatus', groupId, token);
+
+$('homeButton').onclick = openHome;
+const setHook = (button, url) => run(button, $('hookError'), async () => { show(await call('setNotify', groupId, token, url)); $('hook').value = ''; });
+$('hookOn').onclick = () => $('hook').value.trim() ? setHook($('hookOn'), $('hook').value) : ($('hookError').textContent = 'URLを貼り付けてください。');
+$('hookOff').onclick = () => setHook($('hookOff'), '');
 
 $('copyButton').onclick = async () => {
   try {
@@ -293,7 +408,7 @@ $('groupForm').onsubmit = e => {
 
 if (/^https:\/\//.test(boot.contact)) { $('contact').hidden = false; $('contact').firstChild.href = boot.contact; }
 if (groupId) openGroup();
-else $('home').hidden = false;
+else openHome();
 }
 </script>
 </body>
