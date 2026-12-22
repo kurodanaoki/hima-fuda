@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ひま札</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Yuji+Syuku&family=Zen+Kaku+Gothic+New:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+  --wall:light-dark(#d23c2a,#7c2018);--wall2:light-dark(#b52f20,#631811);--on:#fff6e8;
+  --wood:light-dark(#f4dcab,#dcbd84);--edge:light-dark(#cfa866,#a98248);--brush:#24170f;
+  --bg:light-dark(#fff,#1c1412);--ink:light-dark(#24170f,#f6e9da);--sub:light-dark(#6d5a4e,#c3ae9f);
+  --line:light-dark(#24170f,#f6e9da);--act:light-dark(#b52f20,#ff8d78);--acton:light-dark(#fff,#24170f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Zen Kaku Gothic New","Hiragino Sans","Yu Gothic",sans-serif;overflow-x:clip}
+.in{max-width:900px;margin:auto;padding:24px 16px}
+h1,.name{font-family:"Yuji Syuku","Hiragino Mincho ProN","Yu Mincho",serif;font-weight:400}
+h1{font-size:clamp(32px,7vw,48px);line-height:1.15;margin:0;overflow-wrap:anywhere}
+h2{font-size:20px;margin:0 0 12px}p{margin:0 0 12px}.sub{color:var(--sub);font-size:14px}
+/* 札を掛ける壁 */
+.wall{background:var(--wall);color:var(--on);border-bottom:10px solid var(--wall2)}
+.wall p{margin:6px 0 0}
+.rack{list-style:none;margin:24px 0 0;padding:0;border-top:12px solid var(--wall2);display:grid;grid-template-columns:repeat(auto-fill,minmax(136px,1fr));gap:0 14px;min-height:300px}
+.rack li{position:relative;margin:22px 0 14px;padding:26px 10px 12px;background:linear-gradient(100deg,var(--wood) 70%,var(--edge));color:var(--brush);border-radius:4px;box-shadow:5px 6px 0 var(--wall2);text-align:center;display:flex;flex-direction:column;align-items:center}
+/* 掛けるひもと、ひもを通す穴 */
+.rack li::before{content:"";position:absolute;top:-24px;left:calc(50% - 1px);width:3px;height:34px;background:var(--on)}
+.rack li::after{content:"";position:absolute;top:8px;left:calc(50% - 5px);width:11px;height:11px;border-radius:50%;background:var(--wall2)}
+.name{writing-mode:vertical-rl;height:150px;font-size:40px;line-height:1.1;display:flex;align-items:center;justify-content:center;white-space:nowrap}
+.name.mid{font-size:28px}.name.long{font-size:19px}
+.rack b,.rack span{overflow-wrap:anywhere}.rack b{font-size:17px}.rack span{font-size:14px;line-height:1.45}
+.rack .empty{grid-column:1/-1;margin:0;padding:0;background:none;box-shadow:none;color:var(--on);justify-content:center;font-size:18px}
+.empty::before,.empty::after{display:none}
+label,legend{font-weight:700;padding:0}label{display:block;margin-bottom:14px}
+input[type=text]{display:block;width:100%;font:inherit;font-weight:400;min-height:46px;padding:8px 10px;margin-top:4px;border:2px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink)}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 18px}
+fieldset{border:0;margin:0 0 16px;padding:0}.hours{display:grid;grid-template-columns:repeat(4,1fr);margin-top:4px;border:2px solid var(--line);border-radius:4px;overflow:hidden}
+.hours label{margin:0;position:relative;text-align:center}.hours input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.hours span{display:block;padding:10px 2px}.hours input:checked+span{background:var(--line);color:var(--bg)}
+.hours input:focus-visible+span{outline:3px solid var(--act);outline-offset:-5px}
+button,.btn{font:inherit;font-weight:700;min-height:46px;padding:9px 20px;border:2px solid var(--line);border-radius:4px;background:transparent;color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block}
+button.main{background:var(--act);border-color:var(--act);color:var(--acton)}
+button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--act);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px}.error{color:var(--act);font-weight:700;margin-top:12px}.error:empty{display:none}
+.share{border-top:2px solid var(--line)}[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<!-- グループを作る画面 -->
+<section id="home" hidden>
+  <div class="wall"><div class="in">
+    <h1>ひま札</h1>
+    <p>ひまな時だけ札を出して、友達に知らせます。地図も履歴もありません。</p>
+  </div></div>
+  <form id="groupForm" class="in">
+    <label>グループ名<input type="text" id="groupName" maxlength="20" placeholder="例：ゼミのみんな" required></label>
+    <button class="main">グループを作る</button>
+    <p class="error" id="homeError" role="alert"></p>
+  </form>
+</section>
+
+<!-- グループの画面 -->
+<section id="group" hidden>
+  <div class="wall"><div class="in">
+    <h1 id="title"></h1>
+    <p id="count" aria-live="polite">読み込み中…</p>
+    <ul class="rack" id="rack"></ul>
+  </div></div>
+  <form id="statusForm" class="in">
+    <h2 id="formTitle">自分の札を出す</h2>
+    <div class="cols">
+      <label>名前<input type="text" id="name" maxlength="10" autocomplete="nickname" required></label>
+      <label>だいたいの場所<input type="text" id="area" maxlength="12" placeholder="例：梅田あたり" required></label>
+      <label>したいこと（なくてもよい）<input type="text" id="note" maxlength="20" placeholder="例：ごはん"></label>
+      <fieldset><legend>札を出しておく時間</legend><div class="hours" id="hours"></div></fieldset>
+    </div>
+    <div class="row">
+      <button class="main" id="putButton">札を出す</button>
+      <button type="button" id="removeButton" hidden>札を下げる</button>
+    </div>
+    <p class="error" id="error" role="alert"></p>
+  </form>
+  <div class="share"><div class="in">
+    <h2>友達を呼ぶ</h2>
+    <label>このグループのURL<input type="text" id="shareUrl" readonly></label>
+    <div class="row">
+      <button type="button" id="copyButton">URLをコピー</button>
+      <a class="btn" id="lineLink" target="_blank" rel="noopener">LINEで送る</a>
+    </div>
+    <p class="sub" style="margin-top:16px">URLを知っている人は、だれでも札を見られます。札は時間が来ると消え、過去の札は画面に残りません。スマホの位置情報は使いません。</p>
+  </div></div>
+</section>
+
+<script>
+// サーバー（Code.gs）が、グループidとアプリのURLをここに埋め込む
+const boot = <?!= boot ?>;
+</script>
+<script>
+{
+const $ = id => document.getElementById(id);
+let groupId = boot.groupId;
+let statuses = [];
+
+/* ---------- 共通の部品 ---------- */
+
+// サーバーの関数を呼ぶ。google.script.run は結果を後から返すので、awaitで待てる形に包む
+function call(name, ...args) {
+  return new Promise((resolve, reject) => {
+    google.script.run.withSuccessHandler(resolve).withFailureHandler(reject)[name](...args);
+  });
+}
+const message = e => String(e.message || e).replace(/^(Uncaught )?Error: /, '');
+
+// ブラウザの中の保存場所。使えない設定のブラウザでも止まらないようにtryで囲む
+function load(key) { try { return localStorage.getItem('himafuda.' + key) || ''; } catch { return ''; } }
+function save(key, value) { try { localStorage.setItem('himafuda.' + key, value); } catch {} }
+
+// 合鍵。自分の札だけを下げられるように、ブラウザごとに1つ作って覚えておく
+const token = load('token') || crypto.randomUUID();
+save('token', token);
+
+// 処理中は二度押しできないようにし、失敗したら理由を表示する
+async function run(button, errorBox, action) {
+  button.disabled = true;
+  errorBox.textContent = '';
+  try { await action(); }
+  catch (e) { errorBox.textContent = message(e); }
+  button.disabled = false;
+}
+
+/* ---------- 札を掛ける壁 ---------- */
+
+function clock(time) {
+  const d = new Date(time);
+  const tomorrow = d.toDateString() !== new Date().toDateString();
+  return (tomorrow ? '翌' : '') + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0') + 'まで';
+}
+
+// 札を1枚作る。textContentで入れるので、名前にHTMLタグが混ざっても動かない
+function plate(status) {
+  const li = document.createElement('li');
+  const parts = [['div', status.name], ['b', status.area], ['span', status.note], ['span', clock(status.until)]];
+  for (const [tag, text] of parts) {
+    if (!text) continue;
+    const node = document.createElement(tag);
+    node.textContent = text;
+    li.append(node);
+  }
+  li.firstChild.className = 'name' + (status.name.length > 7 ? ' long' : status.name.length > 3 ? ' mid' : '');
+  return li;
+}
+
+function drawRack() {
+  statuses = statuses.filter(s => s.until > Date.now()); // 時間が来た札は通信を待たずに外す
+  $('rack').replaceChildren(...statuses.map(plate));
+  if (!statuses.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'まだ札がありません。最初の1枚を出せます。';
+    $('rack').append(li);
+  }
+  $('count').textContent = statuses.length ? `いま${statuses.length}人がひまです` : 'いま札を出している人はいません';
+  const mine = statuses.some(s => s.mine);
+  $('formTitle').textContent = mine ? '自分の札を直す' : '自分の札を出す';
+  $('putButton').textContent = mine ? '札を出し直す' : '札を出す';
+  $('removeButton').hidden = !mine;
+}
+
+function show(group) {
+  $('title').textContent = group.name;
+  statuses = group.statuses;
+  drawRack();
+}
+
+/* ---------- グループの画面 ---------- */
+
+let writes = 0; // 札を出した回数。古い読み込み結果で新しい札を上書きしないために使う
+async function refresh() {
+  const before = writes;
+  try {
+    const group = await call('getGroup', groupId, token);
+    if (before === writes) show(group);
+    if ($('error').dataset.from === 'refresh') $('error').textContent = '';
+  } catch (e) {
+    $('error').dataset.from = 'refresh';
+    $('error').textContent = message(e);
+    if (!$('title').textContent) $('count').textContent = '読み込めませんでした';
+  }
+}
+
+function change(button, name, ...args) {
+  $('error').dataset.from = 'action';
+  return run(button, $('error'), async () => {
+    writes++;
+    show(await call(name, ...args));
+    writes++;
+  });
+}
+
+function openGroup() {
+  $('home').hidden = true;
+  $('group').hidden = false;
+  const url = boot.url + '?g=' + encodeURIComponent(groupId);
+  $('shareUrl').value = url;
+  $('lineLink').href = 'https://line.me/R/share?text=' + encodeURIComponent('ひまな時だけ札を出すグループです\n' + url);
+  refresh();
+  // 画面を見ている間だけ1分ごとに読み直す。見ていない間は通信しない
+  setInterval(() => { if (!document.hidden) { drawRack(); refresh(); } }, 60000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+}
+
+$('hours').innerHTML = [1, 2, 3, 6].map(h =>
+  `<label><input type="radio" name="hours" id="h${h}" value="${h}" ${h === 2 ? 'checked' : ''}><span>${h}時間</span></label>`).join('');
+
+// 前に書いた内容を覚えておき、次からは時間を選ぶだけで出せるようにする
+for (const id of ['name', 'area', 'note']) {
+  $(id).value = load(id);
+  $(id).oninput = () => save(id, $(id).value);
+}
+
+$('statusForm').onsubmit = e => {
+  e.preventDefault();
+  change($('putButton'), 'putStatus', {
+    groupId, token, name: $('name').value, area: $('area').value, note: $('note').value,
+    hours: document.querySelector('[name=hours]:checked').value,
+  });
+};
+$('removeButton').onclick = () => change($('removeButton'), 'removeStatus', groupId, token);
+
+$('copyButton').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('shareUrl').value);
+    $('copyButton').textContent = 'コピーしました';
+  } catch {
+    // コピーを禁止しているブラウザでは、URLを選択状態にして手でコピーしてもらう
+    $('shareUrl').select();
+    $('copyButton').textContent = '選択したURLをコピーしてください';
+  }
+  setTimeout(() => { $('copyButton').textContent = 'URLをコピー'; }, 3000);
+};
+
+$('groupForm').onsubmit = e => {
+  e.preventDefault();
+  run(e.submitter, $('homeError'), async () => {
+    groupId = await call('createGroup', $('groupName').value);
+    openGroup();
+  });
+};
+
+if (groupId) openGroup();
+else $('home').hidden = false;
+}
+</script>
+</body>
+</html>
