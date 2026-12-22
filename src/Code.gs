@@ -22,9 +22,9 @@ const CONTACT_URL = '';
 /* ---------- 画面の入口 ---------- */
 
 // URLの末尾に ?g=グループid が付いていればグループの画面、なければ作成画面を出す
-function doGet(e) {
+function doGet(e) { // 権限の許可のために編集画面から動かしたときは、e がない
   const template = HtmlService.createTemplateFromFile('index');
-  const boot = { groupId: e.parameter.g || '', url: ScriptApp.getService().getUrl(), contact: CONTACT_URL };
+  const boot = { groupId: (e && e.parameter.g) || '', url: ScriptApp.getService().getUrl(), contact: CONTACT_URL };
   // 「<」を置き換えるのは、URLに書かれた文字がHTMLタグとして動くのを防ぐため
   template.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
   return template.evaluate()
