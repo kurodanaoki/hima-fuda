@@ -41,6 +41,9 @@ fieldset{border:0;margin:0 0 16px;padding:0}.hours{display:grid;grid-template-co
 button,.btn{font:inherit;font-weight:700;min-height:46px;padding:9px 20px;border:2px solid var(--line);border-radius:4px;background:transparent;color:var(--ink);cursor:pointer;text-decoration:none;display:inline-block}
 button.main{background:var(--act);border-color:var(--act);color:var(--acton)}
 button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(--act);outline-offset:2px}
+.rack .go{margin-top:10px;width:100%;min-height:44px;padding:4px;border-color:var(--brush);color:var(--brush);font-size:15px}
+.rack .go[aria-pressed=true]{background:var(--brush);color:var(--wood)}.rack .who{margin-top:8px;font-weight:700}.rack .go:focus-visible{outline-color:var(--brush)}
+.notify{margin-top:18px;padding-top:18px;border-top:2px solid var(--line)}
 .row{display:flex;flex-wrap:wrap;gap:10px}.error{color:var(--act);font-weight:700;margin-top:12px}.error:empty{display:none}
 .share{border-top:2px solid var(--line)}[hidden]{display:none!important}
 </style>
@@ -80,6 +83,10 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(-
       <button type="button" id="removeButton" hidden>札を下げる</button>
     </div>
     <p class="error" id="error" role="alert"></p>
+    <div class="notify" id="notify" hidden>
+      <p>札を出しても、友達に通知は届きません。LINEで知らせると気づいてもらえます。</p>
+      <a class="btn" id="lineStatus" target="_blank" rel="noopener">この札をLINEで知らせる</a>
+    </div>
   </form>
   <div class="share"><div class="in">
     <h2>友達を呼ぶ</h2>
@@ -89,6 +96,9 @@ button:disabled{opacity:.5;cursor:default}:focus-visible{outline:3px solid var(-
       <a class="btn" id="lineLink" target="_blank" rel="noopener">LINEで送る</a>
     </div>
     <p class="sub" style="margin-top:16px">URLを知っている人は、だれでも札を見られます。札は時間が来ると消え、過去の札は画面に残りません。スマホの位置情報は使いません。</p>
+    <p class="sub">名前、場所、したいこと、「行く」の返事は、作った人のGoogleアカウントに保存され、作った人も管理画面から見られます。時間切れの札のデータは、その後にだれかがグループを開いたときに消えます。文字の表示にGoogle Fontsを使っています。</p>
+    <p class="sub">知り合いどうしで使うためのアプリです。知らない人が見る場所にURLを載せないでください。</p>
+    <p class="sub" id="contact" hidden><a target="_blank" rel="noopener" style="color:inherit">問い合わせ</a></p>
   </div></div>
 </section>
 
@@ -148,12 +158,29 @@ function plate(status) {
     li.append(node);
   }
   li.firstChild.className = 'name' + (status.name.length > 7 ? ' long' : status.name.length > 3 ? ' mid' : '');
+  if (status.going.length) {
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = '行く：' + status.going.join('、');
+    li.append(who);
+  }
+  if (!status.mine) {
+    const go = document.createElement('button');
+    go.type = 'button'; go.className = 'go'; go.id = 'go-' + status.id;
+    go.textContent = status.joined ? '行くのをやめる' : '行く';
+    go.setAttribute('aria-pressed', String(status.joined));
+    go.setAttribute('aria-label', `${status.name}の札：${go.textContent}`);
+    go.onclick = () => answer(go, status);
+    li.append(go);
+  }
   return li;
 }
 
 function drawRack() {
   statuses = statuses.filter(s => s.until > Date.now()); // 時間が来た札は通信を待たずに外す
+  const focused = document.activeElement && document.activeElement.id; // 描き直しても、押したボタンを選んだままにする
   $('rack').replaceChildren(...statuses.map(plate));
+  if (focused && focused.startsWith('go-') && $(focused)) $(focused).focus({ preventScroll: true });
   if (!statuses.length) {
     const li = document.createElement('li');
     li.className = 'empty';
@@ -161,7 +188,9 @@ function drawRack() {
     $('rack').append(li);
   }
   $('count').textContent = statuses.length ? `いま${statuses.length}人がひまです` : 'いま札を出している人はいません';
-  const mine = statuses.some(s => s.mine);
+  const mine = statuses.find(s => s.mine);
+  $('notify').hidden = !mine;
+  if (mine) $('lineStatus').href = lineUrl(`${mine.name}がひま札を出しました\n${mine.area}${mine.note ? '・' + mine.note : ''}（${clock(mine.until)}）\n${groupUrl()}`);
   $('formTitle').textContent = mine ? '自分の札を直す' : '自分の札を出す';
   $('putButton').textContent = mine ? '札を出し直す' : '札を出す';
   $('removeButton').hidden = !mine;
@@ -172,6 +201,9 @@ function show(group) {
   statuses = group.statuses;
   drawRack();
 }
+
+const groupUrl = () => boot.url + '?g=' + encodeURIComponent(groupId);
+const lineUrl = text => 'https://line.me/R/share?text=' + encodeURIComponent(text);
 
 /* ---------- グループの画面 ---------- */
 
@@ -198,12 +230,23 @@ function change(button, name, ...args) {
   });
 }
 
+// ほかの人の札に「行く」と返事する、または取り消す
+function answer(button, status) {
+  const name = $('name').value.trim();
+  if (!status.joined && !name) {
+    $('error').dataset.from = 'action';
+    $('error').textContent = '先に自分の名前を入れてから「行く」を押してください。';
+    $('name').focus();
+    return;
+  }
+  return change(button, 'answer', { groupId, token, statusId: status.id, name, going: !status.joined });
+}
+
 function openGroup() {
   $('home').hidden = true;
   $('group').hidden = false;
-  const url = boot.url + '?g=' + encodeURIComponent(groupId);
-  $('shareUrl').value = url;
-  $('lineLink').href = 'https://line.me/R/share?text=' + encodeURIComponent('ひまな時だけ札を出すグループです\n' + url);
+  $('shareUrl').value = groupUrl();
+  $('lineLink').href = lineUrl('ひまな時だけ札を出すグループです\n' + groupUrl());
   refresh();
   // 画面を見ている間だけ1分ごとに読み直す。見ていない間は通信しない
   setInterval(() => { if (!document.hidden) { drawRack(); refresh(); } }, 60000);
@@ -248,6 +291,7 @@ $('groupForm').onsubmit = e => {
   });
 };
 
+if (/^https:\/\//.test(boot.contact)) { $('contact').hidden = false; $('contact').firstChild.href = boot.contact; }
 if (groupId) openGroup();
 else $('home').hidden = false;
 }

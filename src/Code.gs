@@ -3,7 +3,7 @@
  *
  * データはスクリプトの「プロパティ」（名前と値を組で保存できる小さな置き場所）に入れる。
  *   g:グループid          … グループ名と、最後に使われた時刻
- *   s:グループid:合鍵     … 1人分の札。1人1枚なので、出し直すと上書きされて履歴が残らない
+ *   s:グループid:合鍵     … 1人分の札と、それに「行く」と返事した人。1人1枚なので、出し直すと上書きされて履歴が残らない
  * 名前が「_」で終わる関数は、ブラウザから直接呼び出せない（Apps Scriptの仕様）。
  */
 
@@ -13,12 +13,15 @@ const GROUP_KEEP = 60 * 24 * HOUR; // 60日間だれも札を出さなかった�
 const MAX_GROUPS = 200;            // 保存容量（全体で500KB）を使い切らないための上限
 const MAX_MEMBERS = 30;            // 1グループで同時に出せる札の上限
 
+// 問い合わせ先のURL（Googleフォームなど）。空のままなら、画面にリンクは出ない
+const CONTACT_URL = '';
+
 /* ---------- 画面の入口 ---------- */
 
 // URLの末尾に ?g=グループid が付いていればグループの画面、なければ作成画面を出す
 function doGet(e) {
   const template = HtmlService.createTemplateFromFile('index');
-  const boot = { groupId: e.parameter.g || '', url: ScriptApp.getService().getUrl() };
+  const boot = { groupId: e.parameter.g || '', url: ScriptApp.getService().getUrl(), contact: CONTACT_URL };
   // 「<」を置き換えるのは、URLに書かれた文字がHTMLタグとして動くのを防ぐため
   template.boot = JSON.stringify(boot).replace(/</g, '\\u003c');
   return template.evaluate()
@@ -54,7 +57,12 @@ function getGroup(groupId, token) {
     .filter(function (key) { return key.indexOf(prefix) === 0; })
     .map(function (key) {
       const s = all[key];
-      return { name: s.name, area: s.area, note: s.note, until: s.until, mine: key === prefix + token };
+      const going = s.going || [];
+      return {
+        id: s.id, name: s.name, area: s.area, note: s.note, until: s.until, mine: key === prefix + token,
+        going: going.map(function (p) { return p.name; }),
+        joined: going.some(function (p) { return p.token === token; }),
+      };
     })
     .sort(function (a, b) { return b.until - a.until; });
   return { name: group.name, statuses: statuses };
@@ -79,7 +87,14 @@ function putStatus(input) {
     const count = Object.keys(all).filter(function (k) { return k.indexOf(prefix) === 0; }).length;
     if (!all[key] && count >= MAX_MEMBERS) throw new Error('札が上限の' + MAX_MEMBERS + '枚に達しています。');
 
-    write_(key, { name: name, area: area, note: note, until: Date.now() + hours * HOUR });
+    // 時間を延ばしただけなら返事を残す。場所か、したいことが変わったら、行くかどうかを決め直してもらう
+    const old = all[key];
+    const same = old && old.area === area && old.note === note;
+    write_(key, {
+      id: same ? old.id : Utilities.getUuid(), // 返事の宛先。合鍵は本人以外に渡せないので、別の番号を使う
+      name: name, area: area, note: note, until: Date.now() + hours * HOUR,
+      going: same ? old.going || [] : [],
+    });
     write_('g:' + input.groupId, { name: group.name, usedAt: Date.now() });
   });
   return getGroup(input.groupId, input.token);
@@ -93,6 +108,30 @@ function removeStatus(groupId, token) {
     PropertiesService.getScriptProperties().deleteProperty('s:' + groupId + ':' + token);
   });
   return getGroup(groupId, token);
+}
+
+// ほかの人の札に「行く」と返事する。もう一度呼ぶと取り消す（going が false のとき）
+function answer(input) {
+  checkId_(input.groupId);
+  checkId_(input.token);
+  checkId_(input.statusId);
+  const name = input.going ? text_(input.name, '名前', 10) : '';
+  withLock_(function () {
+    const all = purge_();
+    const prefix = 's:' + input.groupId + ':';
+    const key = Object.keys(all).find(function (k) { return k.indexOf(prefix) === 0 && all[k].id === input.statusId; });
+    if (!key) throw new Error('この札はもう下げられたか、内容が変わりました。');
+    if (key === prefix + input.token) throw new Error('自分の札には返事できません。');
+    const status = all[key];
+    // 同じ人の返事を消してから足すので、2回押しても1人分のまま
+    status.going = (status.going || []).filter(function (p) { return p.token !== input.token; });
+    if (input.going) {
+      if (status.going.length >= MAX_MEMBERS) throw new Error('返事が上限の' + MAX_MEMBERS + '人に達しています。');
+      status.going.push({ token: input.token, name: name });
+    }
+    write_(key, status);
+  });
+  return getGroup(input.groupId, input.token);
 }
 
 /* ---------- 内部で使う部品 ---------- */
